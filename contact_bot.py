@@ -6,11 +6,12 @@ from telegram.error import TelegramError
 from telegram.ext import (ApplicationBuilder, CommandHandler, MessageHandler,
                           CallbackQueryHandler, filters)
 
+# --- تنظیمات ---
 TOKEN = os.environ["BOT_TOKEN"]
 OWNER = int(os.environ["OWNER_ID"])
 DB = os.path.join("/data" if os.path.isdir("/data") else ".", "contact.json")
 
-# متن خوش‌آمدگویی (مشکل خط‌های چندگانه حل شد)
+# متن‌ها (استفاده از تگ <b> برای ضخیم کردن)
 NOTICE = ("سلام!\n"
           "دکمه زیر رو بزن تا به صورت ناشناس برای <b>Mmd</b> پیام بفرستی.")
 
@@ -20,32 +21,40 @@ db = {
     "agreed": [], 
     "blocked": [], 
     "map": {},
-    "users": {}  # بخش جدید برای ذخیره کاربران
+    "users": {}
 }
 
 if os.path.exists(DB):
-    with open(DB, encoding="utf-8") as f:
-        saved_data = json.load(f)
-        db.update(saved_data)
-        # اطمینان از وجود کلید users در دیتابیس‌های قدیمی
-        if "users" not in db:
-            db["users"] = {}
+    try:
+        with open(DB, encoding="utf-8") as f:
+            saved_data = json.load(f)
+            db.update(saved_data)
+            if "users" not in db:
+                db["users"] = {}
+    except Exception as e:
+        print("Error loading DB:", e)
 
 
 def save():
-    with open(DB, "w", encoding="utf-8") as f:
-        json.dump(db, f, ensure_ascii=False)
+    try:
+        with open(DB, "w", encoding="utf-8") as f:
+            json.dump(db, f, ensure_ascii=False)
+    except Exception as e:
+        print("Error saving DB:", e)
 
+
+# --- توابع اصلی ---
 
 async def ask_consent(msg):
-    kb = InlineKeyboardMarkup([[Btn("بزن بریم", callback_data="agree")]])
-    await msg.reply_text(f"{db['welcome']}\n\n{NOTICE}", reply_markup=kb)
+    kb = InlineKeyboardMarkup([[Btn("بزن بریم.", callback_data="agree")]])
+    # 👇 اینجا parse_mode="HTML" قرار دارد تا تگ‌های <b> کار کنند
+    await msg.reply_text(f"{db['welcome']}\n\n{NOTICE}", reply_markup=kb, parse_mode="HTML")
 
 
 async def start(u, c):
     user = u.effective_user
     
-    # ذخیره اطلاعات کاربر در دیتابیس (حتی اگر قبلا استارت کرده باشد، آپدیت می‌شود)
+    # ذخیره کاربر جدید در دیتابیس
     db["users"][str(user.id)] = {
         "name": user.full_name,
         "username": f"@{user.username}" if user.username else "بدون یوزرنیم"
@@ -63,6 +72,8 @@ async def start(u, c):
             "/block و /unblock (با Reply روی پیام کاربر)\n\n"
             "برای جواب دادن به پیام‌های ناشناس، روی پیام کاربر Reply کنید."
         )
+    
+    # اگر کاربر عادی بود
     await ask_consent(u.message)
 
 
@@ -72,14 +83,14 @@ async def agree(u, c):
         db["agreed"].append(q.from_user.id)
         save()
     await q.answer()
-    await q.edit_message_text(f"{NOTICE}\n\nحالا پیامت رو بفرست.")
+    # 👇 اینجا هم parse_mode="HTML" قرار دارد
+    await q.edit_message_text(f"{NOTICE}\n\nحالا پیامت رو بفرست.", parse_mode="HTML")
 
 
-# --- دستورات جدید مدیریتی ---
+# --- دستورات مدیریتی (فقط برای مالک) ---
 
 async def list_users(u, c):
-    if u.effective_user.id != OWNER:
-        return
+    if u.effective_user.id != OWNER: return
     
     if not db["users"]:
         return await u.message.reply_text("هنوز کسی ربات را استارت نکرده است.")
@@ -89,7 +100,6 @@ async def list_users(u, c):
         status = "🚫" if int(uid) in db["blocked"] else "✅"
         text += f"{status} <code>{uid}</code> | {html.escape(info['name'])} | {info['username']}\n"
     
-    # تلگرام اجازه نمیدهد پیام بیشتر از ۴۰۹۶ کاراکتر باشد
     if len(text) > 4000:
         text = text[:4000] + "\n\n... (لیست طولانی است و بقیه نمایش داده نشد)"
         
@@ -97,8 +107,7 @@ async def list_users(u, c):
 
 
 async def send_to_user(u, c):
-    if u.effective_user.id != OWNER:
-        return
+    if u.effective_user.id != OWNER: return
     
     # فرمت: /send 123456789 سلام چطوری؟
     parts = u.message.text.split(" ", 2)
@@ -123,7 +132,6 @@ async def send_to_user(u, c):
     except TelegramError as e:
         await u.message.reply_text(f"❌ ارسال نشد: {e}")
 
-# --- بقیه دستورات ---
 
 async def set_text(u, c):
     cmd, _, text = u.message.text.partition(" ")
@@ -153,8 +161,12 @@ async def block(u, c):
     await u.message.reply_text("✅ انجام شد.")
 
 
+# --- انتقال پیام‌ها (ناشناس) ---
+
 async def relay(u, c):
     msg, user = u.message, u.effective_user
+    
+    # اگر فرستنده مالک باشد (در حال جواب دادن به کاربر)
     if user.id == OWNER:
         uid = target(msg)
         if not uid:
@@ -164,34 +176,43 @@ async def relay(u, c):
         except TelegramError as e:
             return await msg.reply_text(f"❌ ارسال نشد: {e}")
         return await msg.reply_text("✅ فرستاده شد.")
+    
+    # اگر فرستنده کاربر عادی باشد
     if user.id in db["blocked"]:
         return
     if user.id not in db["agreed"]:
         return await ask_consent(msg)
+    
     info = (f"👤 {html.escape(user.full_name)}\n"
             f"🔗 {'@' + user.username if user.username else 'بدون یوزرنیم'}\n"
             f"🆔 <code>{user.id}</code>")
+    
+    # ارسال هدر اطلاعات کاربر برای مالک
     head = await c.bot.send_message(OWNER, info, parse_mode="HTML")
+    # ارسال خود پیام (عکس، متن، ویدیو و...) برای مالک
     copy = await msg.copy(OWNER)
+    
+    # ذخیره کردن مپینگ برای اینکه مالک بتونه Reply کنه
     db["map"][str(head.message_id)] = db["map"][str(copy.message_id)] = user.id
     save()
+    
     await msg.reply_text(db["sent"])
 
 
 def main():
     app = ApplicationBuilder().token(TOKEN).build()
+    
     owner = filters.User(OWNER)
     private = filters.ChatType.PRIVATE
     
     app.add_handler(CommandHandler("start", start, filters=private))
-    
-    # اضافه شدن دستورات جدید برای مالک
     app.add_handler(CommandHandler("users", list_users, filters=owner & private))
     app.add_handler(CommandHandler("send", send_to_user, filters=owner & private))
-    
     app.add_handler(CommandHandler(["setwelcome", "setsent"], set_text, filters=owner & private))
     app.add_handler(CommandHandler(["block", "unblock"], block, filters=owner & private))
     app.add_handler(CallbackQueryHandler(agree, pattern="^agree$"))
+    
+    # هندل کردن تمام پیام‌های غیر دستوری
     app.add_handler(MessageHandler(private & ~filters.COMMAND & ~filters.UpdateType.EDITED, relay))
     
     print("✅ ربات روشن شد...")
