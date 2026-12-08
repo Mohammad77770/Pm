@@ -11,12 +11,9 @@ TOKEN = os.environ["BOT_TOKEN"]
 OWNER = int(os.environ["OWNER_ID"])
 DB = os.path.join("/data" if os.path.isdir("/data") else ".", "contact.json")
 
-# متن‌ها (استفاده از تگ <b> برای ضخیم کردن)
-NOTICE = ("سلام!\n"
-          "دکمه زیر رو بزن تا به صورت ناشناس برای <b>Mmd</b> پیام بفرستی.")
-
+# 👇 حالا فقط این یک متن داریم و NOTICE حذف شد
 db = {
-    "welcome": "👋 سلام! پیامت رو بفرست.", 
+    "welcome": "سلام!\nدکمه زیر رو بزن تا به صورت ناشناس برای <b>Mmd</b> پیام بفرستی.", 
     "sent": "✅ پیامت رسید.",
     "agreed": [], 
     "blocked": [], 
@@ -47,8 +44,8 @@ def save():
 
 async def ask_consent(msg):
     kb = InlineKeyboardMarkup([[Btn("بزن بریم.", callback_data="agree")]])
-    # 👇 اینجا parse_mode="HTML" قرار دارد تا تگ‌های <b> کار کنند
-    await msg.reply_text(f"{db['welcome']}\n\n{NOTICE}", reply_markup=kb, parse_mode="HTML")
+    # 👇 فقط db['welcome'] رو می‌فرستیم و HTML فعاله
+    await msg.reply_text(db['welcome'], reply_markup=kb, parse_mode="HTML")
 
 
 async def start(u, c):
@@ -67,7 +64,7 @@ async def start(u, c):
             "دستورات مدیریتی:\n"
             "/users ← مشاهده لیست کاربران\n"
             "/send <آیدی> <متن> ← ارسال پیام مستقیم به کاربر\n"
-            "/setwelcome متن ← تغییر متن خوش‌آمد\n"
+            "/setwelcome متن ← تغییر متن خوش‌آمد (می‌توانید از <b>متن ضخیم</b> استفاده کنید)\n"
             "/setsent متن ← تغییر متن تایید ارسال\n"
             "/block و /unblock (با Reply روی پیام کاربر)\n\n"
             "برای جواب دادن به پیام‌های ناشناس، روی پیام کاربر Reply کنید."
@@ -83,8 +80,8 @@ async def agree(u, c):
         db["agreed"].append(q.from_user.id)
         save()
     await q.answer()
-    # 👇 اینجا هم parse_mode="HTML" قرار دارد
-    await q.edit_message_text(f"{NOTICE}\n\nحالا پیامت رو بفرست.", parse_mode="HTML")
+    # 👇 اینجا هم متن خوش‌آمد رو می‌فرستیم
+    await q.edit_message_text(f"{db['welcome']}\n\nحالا پیامت رو بفرست.", parse_mode="HTML")
 
 
 # --- دستورات مدیریتی (فقط برای مالک) ---
@@ -109,7 +106,6 @@ async def list_users(u, c):
 async def send_to_user(u, c):
     if u.effective_user.id != OWNER: return
     
-    # فرمت: /send 123456789 سلام چطوری؟
     parts = u.message.text.split(" ", 2)
     if len(parts) < 3:
         return await u.message.reply_text(
@@ -137,6 +133,8 @@ async def set_text(u, c):
     cmd, _, text = u.message.text.partition(" ")
     if not text.strip():
         return await u.message.reply_text("متن رو بعد از دستور بنویس.")
+    
+    # ذخیره متن جدید
     db["welcome" if cmd.startswith("/setwelcome") else "sent"] = text.strip()
     save()
     await u.message.reply_text("✅ ذخیره شد.")
@@ -166,7 +164,6 @@ async def block(u, c):
 async def relay(u, c):
     msg, user = u.message, u.effective_user
     
-    # اگر فرستنده مالک باشد (در حال جواب دادن به کاربر)
     if user.id == OWNER:
         uid = target(msg)
         if not uid:
@@ -177,7 +174,6 @@ async def relay(u, c):
             return await msg.reply_text(f"❌ ارسال نشد: {e}")
         return await msg.reply_text("✅ فرستاده شد.")
     
-    # اگر فرستنده کاربر عادی باشد
     if user.id in db["blocked"]:
         return
     if user.id not in db["agreed"]:
@@ -187,12 +183,9 @@ async def relay(u, c):
             f"🔗 {'@' + user.username if user.username else 'بدون یوزرنیم'}\n"
             f"🆔 <code>{user.id}</code>")
     
-    # ارسال هدر اطلاعات کاربر برای مالک
     head = await c.bot.send_message(OWNER, info, parse_mode="HTML")
-    # ارسال خود پیام (عکس، متن، ویدیو و...) برای مالک
     copy = await msg.copy(OWNER)
     
-    # ذخیره کردن مپینگ برای اینکه مالک بتونه Reply کنه
     db["map"][str(head.message_id)] = db["map"][str(copy.message_id)] = user.id
     save()
     
@@ -212,7 +205,6 @@ def main():
     app.add_handler(CommandHandler(["block", "unblock"], block, filters=owner & private))
     app.add_handler(CallbackQueryHandler(agree, pattern="^agree$"))
     
-    # هندل کردن تمام پیام‌های غیر دستوری
     app.add_handler(MessageHandler(private & ~filters.COMMAND & ~filters.UpdateType.EDITED, relay))
     
     print("✅ ربات روشن شد...")
