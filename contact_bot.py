@@ -9,15 +9,27 @@ from telegram.ext import (ApplicationBuilder, CommandHandler, MessageHandler,
 TOKEN = os.environ["BOT_TOKEN"]
 OWNER = int(os.environ["OWNER_ID"])
 DB = os.path.join("/data" if os.path.isdir("/data") else ".", "contact.json")
-# این متن همیشه به فرستنده نشون داده می‌شه
-NOTICE = ("ℹ️ این پیام‌رسان ناشناس نیست: اسم، یوزرنیم و آیدی عددی شما "
-          "همراه پیام برای صاحب ربات ارسال می‌شه.")
 
-db = {"welcome": "👋 سلام! پیامت رو بفرست.", "sent": "✅ پیامت رسید.",
-      "agreed": [], "blocked": [], "map": {}}
+# متن خوش‌آمدگویی (مشکل خط‌های چندگانه حل شد)
+NOTICE = ("سلام!\n"
+          "دکمه زیر رو بزن تا به صورت ناشناس برای **Mmd** پیام بفرستی.")
+
+db = {
+    "welcome": "👋 سلام! پیامت رو بفرست.", 
+    "sent": "✅ پیامت رسید.",
+    "agreed": [], 
+    "blocked": [], 
+    "map": {},
+    "users": {}  # بخش جدید برای ذخیره کاربران
+}
+
 if os.path.exists(DB):
     with open(DB, encoding="utf-8") as f:
-        db.update(json.load(f))
+        saved_data = json.load(f)
+        db.update(saved_data)
+        # اطمینان از وجود کلید users در دیتابیس‌های قدیمی
+        if "users" not in db:
+            db["users"] = {}
 
 
 def save():
@@ -26,16 +38,31 @@ def save():
 
 
 async def ask_consent(msg):
-    kb = InlineKeyboardMarkup([[Btn("✅ قبول دارم", callback_data="agree")]])
+    kb = InlineKeyboardMarkup([[Btn("قبول قوانین", callback_data="agree")]])
     await msg.reply_text(f"{db['welcome']}\n\n{NOTICE}", reply_markup=kb)
 
 
 async def start(u, c):
-    if u.effective_user.id == OWNER:
+    user = u.effective_user
+    
+    # ذخیره اطلاعات کاربر در دیتابیس (حتی اگر قبلا استارت کرده باشد، آپدیت می‌شود)
+    db["users"][str(user.id)] = {
+        "name": user.full_name,
+        "username": f"@{user.username}" if user.username else "بدون یوزرنیم"
+    }
+    save()
+
+    if user.id == OWNER:
         return await u.message.reply_text(
-            "برای جواب دادن، روی پیام کاربر Reply کن.\n"
-            "/setwelcome متن\n/setsent متن\n"
-            "/block و /unblock (با Reply روی پیام کاربر)")
+            "سلام مالک عزیز 👋\n\n"
+            "دستورات مدیریتی:\n"
+            "/users ← مشاهده لیست کاربران\n"
+            "/send <آیدی> <متن> ← ارسال پیام مستقیم به کاربر\n"
+            "/setwelcome متن ← تغییر متن خوش‌آمد\n"
+            "/setsent متن ← تغییر متن تایید ارسال\n"
+            "/block و /unblock (با Reply روی پیام کاربر)\n\n"
+            "برای جواب دادن به پیام‌های ناشناس، روی پیام کاربر Reply کنید."
+        )
     await ask_consent(u.message)
 
 
@@ -47,6 +74,56 @@ async def agree(u, c):
     await q.answer()
     await q.edit_message_text(f"{NOTICE}\n\nحالا پیامت رو بفرست.")
 
+
+# --- دستورات جدید مدیریتی ---
+
+async def list_users(u, c):
+    if u.effective_user.id != OWNER:
+        return
+    
+    if not db["users"]:
+        return await u.message.reply_text("هنوز کسی ربات را استارت نکرده است.")
+    
+    text = "👥 <b>لیست کاربران ربات:</b>\n\n"
+    for uid, info in db["users"].items():
+        status = "🚫" if int(uid) in db["blocked"] else "✅"
+        text += f"{status} <code>{uid}</code> | {html.escape(info['name'])} | {info['username']}\n"
+    
+    # تلگرام اجازه نمیدهد پیام بیشتر از ۴۰۹۶ کاراکتر باشد
+    if len(text) > 4000:
+        text = text[:4000] + "\n\n... (لیست طولانی است و بقیه نمایش داده نشد)"
+        
+    await u.message.reply_text(text, parse_mode="HTML")
+
+
+async def send_to_user(u, c):
+    if u.effective_user.id != OWNER:
+        return
+    
+    # فرمت: /send 123456789 سلام چطوری؟
+    parts = u.message.text.split(" ", 2)
+    if len(parts) < 3:
+        return await u.message.reply_text(
+            "فرمت صحیح:\n<code>/send 123456789 متن پیام شما</code>", 
+            parse_mode="HTML"
+        )
+    
+    target_id = parts[1]
+    msg_text = parts[2]
+    
+    try:
+        target_id_int = int(target_id)
+        if str(target_id_int) not in db["users"]:
+            return await u.message.reply_text("❌ این کاربر ربات را استارت نکرده است.")
+        
+        await c.bot.send_message(target_id_int, msg_text)
+        await u.message.reply_text(f"✅ پیام با موفقیت به {target_id_int} ارسال شد.")
+    except ValueError:
+        await u.message.reply_text("❌ آیدی نامعتبر است. باید عدد باشد.")
+    except TelegramError as e:
+        await u.message.reply_text(f"❌ ارسال نشد: {e}")
+
+# --- بقیه دستورات ---
 
 async def set_text(u, c):
     cmd, _, text = u.message.text.partition(" ")
@@ -105,14 +182,21 @@ def main():
     app = ApplicationBuilder().token(TOKEN).build()
     owner = filters.User(OWNER)
     private = filters.ChatType.PRIVATE
+    
     app.add_handler(CommandHandler("start", start, filters=private))
+    
+    # اضافه شدن دستورات جدید برای مالک
+    app.add_handler(CommandHandler("users", list_users, filters=owner & private))
+    app.add_handler(CommandHandler("send", send_to_user, filters=owner & private))
+    
     app.add_handler(CommandHandler(["setwelcome", "setsent"], set_text, filters=owner & private))
     app.add_handler(CommandHandler(["block", "unblock"], block, filters=owner & private))
     app.add_handler(CallbackQueryHandler(agree, pattern="^agree$"))
     app.add_handler(MessageHandler(private & ~filters.COMMAND & ~filters.UpdateType.EDITED, relay))
+    
+    print("✅ ربات روشن شد...")
     app.run_polling()
 
 
 if __name__ == "__main__":
     main()
-      
