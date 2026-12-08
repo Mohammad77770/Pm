@@ -12,7 +12,7 @@ DB = os.path.join("/data" if os.path.isdir("/data") else ".", "contact.json")
 
 # متن خوش‌آمدگویی (مشکل خط‌های چندگانه حل شد)
 NOTICE = ("سلام!\n"
-          "دکمه زیر رو بزن تا به صورت ناشناس برای **Mmd** پیام بفرستی.")
+          "دکمه زیر رو بزن تا به صورت ناشناس برای <b>Mmd</b> پیام بفرستی.")
 
 db = {
     "welcome": "👋 سلام! پیامت رو بفرست.", 
@@ -38,7 +38,7 @@ def save():
 
 
 async def ask_consent(msg):
-    kb = InlineKeyboardMarkup([[Btn("قبول قوانین", callback_data="agree")]])
+    kb = InlineKeyboardMarkup([[Btn("بزن بریم", callback_data="agree")]])
     await msg.reply_text(f"{db['welcome']}\n\n{NOTICE}", reply_markup=kb)
 
 
