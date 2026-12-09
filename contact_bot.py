@@ -11,7 +11,6 @@ TOKEN = os.environ["BOT_TOKEN"]
 OWNER = int(os.environ["OWNER_ID"])
 DB = os.path.join("/data" if os.path.isdir("/data") else ".", "contact.json")
 
-# 👇 حالا فقط این یک متن داریم و NOTICE حذف شد
 db = {
     "welcome": "سلام!\nدکمه زیر رو بزن تا به صورت ناشناس برای <b>Mmd</b> پیام بفرستی.", 
     "sent": "✅ پیامت رسید.",
@@ -43,34 +42,49 @@ def save():
 # --- توابع اصلی ---
 
 async def ask_consent(msg):
-    kb = InlineKeyboardMarkup([[Btn("بزن بریم.", callback_data="agree")]])
-    # 👇 فقط db['welcome'] رو می‌فرستیم و HTML فعاله
+    kb = InlineKeyboardMarkup([[Btn("بزن بریم", callback_data="agree")]])
     await msg.reply_text(db['welcome'], reply_markup=kb, parse_mode="HTML")
 
 
 async def start(u, c):
     user = u.effective_user
     
-    # ذخیره کاربر جدید در دیتابیس
+    # 👇 چک می‌کنیم که آیا این کاربر جدیده یا قبلاً استارت زده بود
+    is_new = str(user.id) not in db["users"]
+
+    # ذخیره/آپدیت کاربر در دیتابیس
     db["users"][str(user.id)] = {
         "name": user.full_name,
         "username": f"@{user.username}" if user.username else "بدون یوزرنیم"
     }
     save()
 
+    # 👇 ارسال پیام اطلاع‌رسانی به مالک (اگر خود مالک استارت نزده باشد)
+    if user.id != OWNER:
+        status_text = "🆕 <b>یک کاربر جدید ربات را استارت زد!</b>" if is_new else "🔁 <b>یک کاربر قبلی دوباره استارت زد.</b>"
+        info = (f"{status_text}\n\n"
+                f"👤 نام: {html.escape(user.full_name)}\n"
+                f"🔗 یوزرنیم: {'@' + user.username if user.username else 'ندارد'}\n"
+                f"🆔 آیدی عددی: <code>{user.id}</code>")
+        try:
+            await c.bot.send_message(OWNER, info, parse_mode="HTML")
+        except TelegramError as e:
+            print("Could not notify owner:", e)
+
+    # اگر خود مالک بود، منوی مدیریت را بفرست
     if user.id == OWNER:
         return await u.message.reply_text(
             "سلام مالک عزیز 👋\n\n"
             "دستورات مدیریتی:\n"
             "/users ← مشاهده لیست کاربران\n"
             "/send <آیدی> <متن> ← ارسال پیام مستقیم به کاربر\n"
-            "/setwelcome متن ← تغییر متن خوش‌آمد (می‌توانید از <b>متن ضخیم</b> استفاده کنید)\n"
+            "/setwelcome متن ← تغییر متن خوش‌آمد\n"
             "/setsent متن ← تغییر متن تایید ارسال\n"
             "/block و /unblock (با Reply روی پیام کاربر)\n\n"
             "برای جواب دادن به پیام‌های ناشناس، روی پیام کاربر Reply کنید."
         )
     
-    # اگر کاربر عادی بود
+    # اگر کاربر عادی بود، دکمه قوانین را بفرست
     await ask_consent(u.message)
 
 
@@ -80,7 +94,6 @@ async def agree(u, c):
         db["agreed"].append(q.from_user.id)
         save()
     await q.answer()
-    # 👇 اینجا هم متن خوش‌آمد رو می‌فرستیم
     await q.edit_message_text(f"{db['welcome']}\n\nحالا پیامت رو بفرست.", parse_mode="HTML")
 
 
@@ -134,7 +147,6 @@ async def set_text(u, c):
     if not text.strip():
         return await u.message.reply_text("متن رو بعد از دستور بنویس.")
     
-    # ذخیره متن جدید
     db["welcome" if cmd.startswith("/setwelcome") else "sent"] = text.strip()
     save()
     await u.message.reply_text("✅ ذخیره شد.")
@@ -204,7 +216,6 @@ def main():
     app.add_handler(CommandHandler(["setwelcome", "setsent"], set_text, filters=owner & private))
     app.add_handler(CommandHandler(["block", "unblock"], block, filters=owner & private))
     app.add_handler(CallbackQueryHandler(agree, pattern="^agree$"))
-    
     app.add_handler(MessageHandler(private & ~filters.COMMAND & ~filters.UpdateType.EDITED, relay))
     
     print("✅ ربات روشن شد...")
